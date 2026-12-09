@@ -7,7 +7,33 @@ import java.net.URLEncoder
 import org.json.JSONArray
 import org.json.JSONObject
 
-class HttpStatusException(val status: Int) : IOException("HTTP $status")
+/**
+ * A refused request. [error] is the server's short error code (and detail),
+ * [retryAfterSeconds] its Retry-After, when it gave them.
+ */
+class HttpStatusException(val status: Int, val error: String? = null, val retryAfterSeconds: Long? = null) :
+    IOException("HTTP $status" + (error?.let { " $it" } ?: ""))
+
+/** Reads the error code from a refused request's body, which never holds message content. */
+private fun refusal(connection: HttpURLConnection, status: Int): HttpStatusException {
+    val body = try {
+        connection.errorStream?.use { stream ->
+            val buf = ByteArray(2048)
+            val n = stream.read(buf)
+            if (n > 0) String(buf, 0, n, Charsets.UTF_8) else null
+        }
+    } catch (e: Exception) {
+        null
+    }
+    val json = body?.let { runCatching { JSONObject(it) }.getOrNull() }
+    val error = json?.optString("error")?.takeIf { it.isNotEmpty() }?.let { code ->
+        val detail = json.optString("detail").takeIf { it.isNotEmpty() }
+        if (detail != null) "$code: $detail" else code
+    }
+    val retryAfter = connection.getHeaderField("Retry-After")?.trim()?.toLongOrNull()
+        ?: json?.optLong("retry_after", -1L)?.takeIf { it > 0 }
+    return HttpStatusException(status, error?.take(200), retryAfter)
+}
 
 data class PairingString(val serverUrl: String, val code: String) {
     companion object {
@@ -70,9 +96,38 @@ object Api {
                     .put("body", m.body)
                     .put("is_group", m.isGroup)
                     .put("sent_at", m.sentAt)
+                    .put("from_me", m.fromMe)
             )
         }
         request("POST", "$serverUrl/api/messages", token, JSONObject().put("messages", array).toString())
+    }
+
+    /** Sends a slice of a history. Returns false when the server dropped it because the chat is excluded. */
+    fun uploadHistory(serverUrl: String, token: String, batch: HistoryBatch): Boolean {
+        val entries = JSONArray()
+        for (e in batch.entries) {
+            entries.put(
+                JSONObject()
+                    .put("key", e.key)
+                    .put("minute", e.minute)
+                    .put("sender", e.sender)
+                    .put("from_me", e.fromMe)
+                    .put("kind", if (e.system) "system" else "message")
+                    .put("body", e.body)
+            )
+        }
+        val i = batch.import
+        val body = JSONObject()
+            .put("import_id", i.importId)
+            .put("source", i.source)
+            .put("chat", i.chat)
+            .put("chat_id", i.chatId ?: JSONObject.NULL)
+            .put("is_group", i.isGroup)
+            .put("covered_from", i.coveredFrom ?: JSONObject.NULL)
+            .put("covered_until", i.coveredUntil ?: JSONObject.NULL)
+            .put("entries", entries)
+        val response = JSONObject(request("POST", "$serverUrl/api/history", token, body.toString()))
+        return !response.optBoolean("excluded", false)
     }
 
     fun putExclusions(serverUrl: String, token: String, entries: List<ExclusionEntry>) {
@@ -161,7 +216,7 @@ object Api {
                 connection.outputStream.use { it.write(body) }
             }
             val status = connection.responseCode
-            if (status !in 200..299) throw HttpStatusException(status)
+            if (status !in 200..299) throw refusal(connection, status)
             return connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
             connection.disconnect()

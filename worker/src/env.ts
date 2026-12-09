@@ -9,6 +9,8 @@ export interface Env {
   ALLOWED_GITHUB_USER_ID: string;
   /** IANA time zone used when showing timestamps, e.g. "Asia/Tokyo". */
   TIMEZONE?: string;
+  /** Rows a day that history imports may write (default 50,000 of D1's free 100,000). */
+  HISTORY_DAILY_ROWS?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
 }

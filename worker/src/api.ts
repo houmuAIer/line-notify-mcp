@@ -16,6 +16,7 @@ import {
   type IncomingMedia,
   type IncomingMessage,
 } from './db';
+import { storeHistory, type HistoryBatch, type HistoryEntry, type HistorySource } from './history';
 import { json, normalizePairingCode, PAIRING_CODE_LENGTH } from './util';
 
 const MAX_REQUEST_CHARS = 600_000;
@@ -83,6 +84,58 @@ function parseMessage(value: unknown): IncomingMessage | null {
     body: m.body.slice(0, MAX_BODY_CHARS),
     is_group: m.is_group === true,
     sent_at: Math.trunc(m.sent_at),
+    from_me: m.from_me === true,
+  };
+}
+
+const MAX_HISTORY_ENTRIES = 500;
+const MINUTE = 60_000;
+
+function parseHistoryEntry(value: unknown, source: HistorySource): HistoryEntry | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const e = value as Record<string, unknown>;
+  if (typeof e.key !== 'string' || !e.key.startsWith(`${source}:`) || e.key.length > 128 || e.key.length < 24) return null;
+  if (!validTime(e.minute) || e.minute % MINUTE !== 0) return null;
+  if (typeof e.sender !== 'string' || typeof e.body !== 'string' || !e.body) return null;
+  const kind = e.kind ?? 'message';
+  if (kind !== 'message' && kind !== 'system') return null;
+  return {
+    key: e.key,
+    minute: e.minute,
+    sender: e.sender.slice(0, MAX_NAME_CHARS),
+    from_me: e.from_me === true,
+    kind,
+    body: e.body.slice(0, MAX_BODY_CHARS),
+  };
+}
+
+function parseHistory(body: Record<string, unknown>): HistoryBatch | null {
+  const source = body.source;
+  if (source !== 'export' && source !== 'screen') return null;
+  if (typeof body.import_id !== 'string' || !/^[A-Za-z0-9-]{8,64}$/.test(body.import_id)) return null;
+  if (typeof body.chat !== 'string' || !body.chat || body.chat.length > MAX_NAME_CHARS) return null;
+  const chatId = optionalId(body.chat_id);
+  if (chatId === undefined) return null;
+  const coveredUntil = body.covered_until === undefined || body.covered_until === null ? null : body.covered_until;
+  if (coveredUntil !== null && !validTime(coveredUntil)) return null;
+  const coveredFrom = body.covered_from === undefined || body.covered_from === null ? null : body.covered_from;
+  if (coveredFrom !== null && !validTime(coveredFrom)) return null;
+  if (!Array.isArray(body.entries) || body.entries.length > MAX_HISTORY_ENTRIES) return null;
+  const entries: HistoryEntry[] = [];
+  for (const raw of body.entries) {
+    const entry = parseHistoryEntry(raw, source);
+    if (!entry) return null;
+    entries.push(entry);
+  }
+  return {
+    import_id: body.import_id,
+    source,
+    chat: body.chat,
+    chat_id: chatId,
+    is_group: body.is_group === true,
+    covered_from: coveredFrom === null ? null : Math.trunc(coveredFrom),
+    covered_until: coveredUntil === null ? null : Math.trunc(coveredUntil),
+    entries,
   };
 }
 
@@ -173,6 +226,33 @@ export async function handleApi(request: Request, env: Env): Promise<Response> {
     }
     const stored = await storeMessages(env, deviceId, messages);
     return json({ ok: true, received: messages.length, stored });
+  }
+
+  if (pathname === '/api/history' && request.method === 'POST') {
+    const body = await readJson(request);
+    if (body instanceof Response) return body;
+    const batch = parseHistory(body);
+    if (!batch) return json({ error: 'invalid_history' }, 400);
+    let result;
+    try {
+      result = await storeHistory(env, deviceId, batch);
+    } catch (e) {
+      // The kind of failure only (no message content), for the phone's status line and `wrangler tail`.
+      const detail = String((e as Error)?.message ?? e).replace(/\s+/g, ' ').slice(0, 160);
+      console.error(JSON.stringify({ event: 'history_failed', entries: batch.entries.length, detail }));
+      return json({ error: 'storage_failed', detail }, 503);
+    }
+    if (result.retry_after !== undefined) {
+      return new Response(JSON.stringify({ error: 'daily_budget', retry_after: result.retry_after }), {
+        status: 429,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'Retry-After': String(result.retry_after),
+        },
+      });
+    }
+    return json({ ok: true, received: batch.entries.length, ...result });
   }
 
   if (pathname === '/api/media' && request.method === 'POST') {

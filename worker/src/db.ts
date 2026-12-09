@@ -16,6 +16,10 @@ export interface MessageRow {
   sent_at: number;
   sticker_id: string | null;
   media_id: string | null;
+  from_me: number;
+  kind: string;
+  time_precision: string;
+  sources: string;
 }
 
 export interface IncomingMessage {
@@ -28,6 +32,8 @@ export interface IncomingMessage {
   body: string;
   is_group: boolean;
   sent_at: number;
+  /** The user's own message (sent from the notification's reply box). */
+  from_me: boolean;
 }
 
 export interface DeviceRow {
@@ -130,7 +136,7 @@ export async function replaceExclusions(env: Env, entries: Exclusion[], now = Da
 }
 
 /** SQL that is true when the chat named by the two expressions is excluded. */
-function excludedSql(chatExpr: string, chatIdExpr: string): string {
+export function excludedSql(chatExpr: string, chatIdExpr: string): string {
   return `EXISTS (SELECT 1 FROM exclusions e WHERE e.chat = ${chatExpr}
             OR (e.chat_id IS NOT NULL AND e.chat_id = ${chatIdExpr}))`;
 }
@@ -153,14 +159,14 @@ export async function storeMessages(
   messages: IncomingMessage[],
   now = Date.now()
 ): Promise<number> {
-  const rows = messages.map((m) => ({ ...m, is_group: m.is_group ? 1 : 0 }));
+  const rows = messages.map((m) => ({ ...m, is_group: m.is_group ? 1 : 0, from_me: m.from_me ? 1 : 0 }));
   const v = (field: string) => `json_extract(value, '$.${field}')`;
   const [inserted] = await env.DB.batch([
     env.DB.prepare(
       `INSERT OR IGNORE INTO messages
-         (dedup_key, chat, chat_id, line_message_id, sticker_id, sender, body, is_group, sent_at, received_at, device_id)
+         (dedup_key, chat, chat_id, line_message_id, sticker_id, sender, body, is_group, sent_at, received_at, device_id, from_me)
        SELECT ${v('dedup_key')}, ${v('chat')}, ${v('chat_id')}, ${v('line_message_id')}, ${v('sticker_id')},
-              ${v('sender')}, ${v('body')}, ${v('is_group')}, ${v('sent_at')}, ?, ?
+              ${v('sender')}, ${v('body')}, ${v('is_group')}, ${v('sent_at')}, ?, ?, ${v('from_me')}
        FROM json_each(?)
        WHERE NOT ${excludedSql(v('chat'), v('chat_id'))}`
     ).bind(now, deviceId, JSON.stringify(rows)),
@@ -220,6 +226,7 @@ export async function queryMessages(env: Env, filter: MessageFilter, limit: numb
   const where = whereClause(filter, 'm');
   const { results } = await env.DB.prepare(
     `SELECT m.id, m.chat, m.chat_id, m.sender, m.body, m.is_group, m.sent_at, m.sticker_id,
+            m.from_me, m.kind, m.time_precision, m.sources,
             (SELECT md.id FROM media md WHERE md.line_message_id = m.line_message_id LIMIT 1) AS media_id
      FROM messages m ${where.sql}
      ORDER BY m.sent_at DESC, m.id DESC LIMIT ?`
@@ -240,10 +247,11 @@ export async function countMessages(env: Env, filter: MessageFilter): Promise<nu
 export async function deleteMessages(env: Env, filter: MessageFilter): Promise<number> {
   const where = whereClause(filter);
   if (!where.sql) throw new Error('refusing to delete without a filter');
-  const result = await env.DB.prepare(`DELETE FROM messages ${where.sql}`)
+  // Counted from RETURNING: D1's change count also includes the history keys removed by cascade.
+  const { results } = await env.DB.prepare(`DELETE FROM messages ${where.sql} RETURNING id`)
     .bind(...where.params)
-    .run();
-  return result.meta.changes ?? 0;
+    .all();
+  return results.length;
 }
 
 export interface ChatRow {

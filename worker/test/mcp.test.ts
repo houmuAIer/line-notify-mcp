@@ -14,9 +14,9 @@ async function seed() {
   const device = (await pairDevice(env, code, 'Pixel'))!;
   const at = (iso: string) => Date.parse(iso);
   await storeMessages(env, device.deviceId, [
-    { dedup_key: 'seed-key-000000001', chat: '家族', chat_id: null, line_message_id: null, sticker_id: null, sender: '母', body: '日曜の夕飯どうする？', is_group: true, sent_at: at('2026-11-10T09:00:00+09:00') },
-    { dedup_key: 'seed-key-000000002', chat: '家族', chat_id: null, line_message_id: null, sticker_id: null, sender: '父', body: '寿司がいい', is_group: true, sent_at: at('2026-11-10T09:05:00+09:00') },
-    { dedup_key: 'seed-key-000000003', chat: '田中', chat_id: null, line_message_id: null, sticker_id: null, sender: '田中', body: '100%_OK です', is_group: false, sent_at: at('2026-11-12T23:30:00+09:00') },
+    { dedup_key: 'seed-key-000000001', chat: '家族', chat_id: null, line_message_id: null, sticker_id: null, sender: '母', body: '日曜の夕飯どうする？', is_group: true, from_me: false, sent_at: at('2026-11-10T09:00:00+09:00') },
+    { dedup_key: 'seed-key-000000002', chat: '家族', chat_id: null, line_message_id: null, sticker_id: null, sender: '父', body: '寿司がいい', is_group: true, from_me: false, sent_at: at('2026-11-10T09:05:00+09:00') },
+    { dedup_key: 'seed-key-000000003', chat: '田中', chat_id: null, line_message_id: null, sticker_id: null, sender: '田中', body: '100%_OK です', is_group: false, from_me: false, sent_at: at('2026-11-12T23:30:00+09:00') },
   ]);
   return device;
 }
@@ -100,6 +100,7 @@ describe('MCP tools', () => {
       'create_pairing_code',
       'delete_media',
       'delete_messages',
+      'get_conversation',
       'get_media',
       'list_chats',
       'list_devices',

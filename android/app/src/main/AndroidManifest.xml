@@ -43,6 +43,37 @@
             </intent-filter>
         </activity>
 
+        <!-- LINE's "send chat history" hands over a .txt file. The activity
+             checks that it is a LINE history before offering to save it. -->
+        <activity
+            android:name=".HistoryImportActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="@string/history_target_label">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <!-- Reads LINE's chat screen when "read from the screen" is on in the
+             app, and records the structure of LINE's screens (no text) to the
+             diagnostics panel. Off until the user turns it on in the system's
+             accessibility settings. -->
+        <service
+            android:name=".ScreenProbeService"
+            android:exported="true"
+            android:label="@string/probe_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/screen_probe" />
+        </service>
+
         <service
             android:name=".LineListenerService"
             android:exported="true"

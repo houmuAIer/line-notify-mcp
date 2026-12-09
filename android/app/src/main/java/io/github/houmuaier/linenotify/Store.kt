@@ -32,13 +32,28 @@ data class QueuedMedia(
     val sentAt: Long,
 )
 
+/** A history waiting to be uploaded, a slice at a time. */
+data class HistoryImport(
+    val importId: String,
+    val chat: String,
+    val chatId: String?,
+    val isGroup: Boolean,
+    val coveredUntil: Long?,
+    /** "export" for LINE's history file, "screen" for what was read off the chat screen. */
+    val source: String = "export",
+    val coveredFrom: Long? = null,
+)
+
+data class HistoryBatch(val import: HistoryImport, val rowIds: List<Long>, val entries: List<HistoryEntry>)
+
 /** Local state: the upload queues, the chats seen so far, and what was already captured. */
 class Store private constructor(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "capture.db", null, 3) {
+    SQLiteOpenHelper(context.applicationContext, "capture.db", null, 5) {
 
     companion object {
         private const val SEEN_KEEP_MS = 14L * 24 * 60 * 60 * 1000
         private const val RECENT_KEEP = 30
+        private const val SCREEN_KEYS_KEEP_MS = 120L * 24 * 60 * 60 * 1000
 
         @Volatile
         private var instance: Store? = null
@@ -52,7 +67,7 @@ class Store private constructor(context: Context) :
                  id INTEGER PRIMARY KEY AUTOINCREMENT, dedup_key TEXT NOT NULL UNIQUE,
                  chat TEXT NOT NULL, sender TEXT NOT NULL, body TEXT NOT NULL,
                  is_group INTEGER NOT NULL, sent_at INTEGER NOT NULL,
-                 chat_id TEXT, line_message_id TEXT, sticker_id TEXT)"""
+                 chat_id TEXT, line_message_id TEXT, sticker_id TEXT, from_me INTEGER NOT NULL DEFAULT 0)"""
         )
         db.execSQL("CREATE TABLE seen (dedup_key TEXT PRIMARY KEY, at INTEGER NOT NULL)")
         createChats(db)
@@ -63,6 +78,24 @@ class Store private constructor(context: Context) :
         )
         createDiagnostics(db)
         createMediaOutbox(db)
+        createHistoryOutbox(db)
+        createScreenKeys(db)
+    }
+
+    /** Messages already queued from the screen, so seeing them again sends nothing. */
+    private fun createScreenKeys(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS screen_keys (key TEXT PRIMARY KEY, at INTEGER NOT NULL)")
+    }
+
+    private fun createHistoryOutbox(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS history_outbox (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT, import_id TEXT NOT NULL,
+                 chat TEXT NOT NULL, chat_id TEXT, is_group INTEGER NOT NULL, covered_until INTEGER,
+                 key TEXT NOT NULL, minute INTEGER NOT NULL, sender TEXT NOT NULL,
+                 from_me INTEGER NOT NULL, system INTEGER NOT NULL, body TEXT NOT NULL,
+                 source TEXT NOT NULL DEFAULT 'export', covered_from INTEGER)"""
+        )
     }
 
     private fun createChats(db: SQLiteDatabase) {
@@ -103,6 +136,17 @@ class Store private constructor(context: Context) :
             )
             db.execSQL("DROP TABLE chats_v2")
             createMediaOutbox(db)
+        }
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE outbox ADD COLUMN from_me INTEGER NOT NULL DEFAULT 0")
+            createHistoryOutbox(db)
+        }
+        if (oldVersion < 5) {
+            if (oldVersion == 4) {
+                db.execSQL("ALTER TABLE history_outbox ADD COLUMN source TEXT NOT NULL DEFAULT 'export'")
+                db.execSQL("ALTER TABLE history_outbox ADD COLUMN covered_from INTEGER")
+            }
+            createScreenKeys(db)
         }
     }
 
@@ -198,6 +242,7 @@ class Store private constructor(context: Context) :
         val (chatId, name) = chat
         db.execSQL("DELETE FROM outbox WHERE chat = ? OR (chat_id IS NOT NULL AND chat_id = ?)", arrayOf(name, chatId ?: ""))
         db.execSQL("DELETE FROM media_outbox WHERE chat = ? OR (chat_id IS NOT NULL AND chat_id = ?)", arrayOf(name, chatId ?: ""))
+        db.execSQL("DELETE FROM history_outbox WHERE chat = ? OR (chat_id IS NOT NULL AND chat_id = ?)", arrayOf(name, chatId ?: ""))
     }
 
     /** Excludes a chat by name before it has been seen. */
@@ -267,6 +312,7 @@ class Store private constructor(context: Context) :
                 put("body", message.body)
                 put("is_group", if (message.isGroup) 1 else 0)
                 put("sent_at", message.sentAt)
+                put("from_me", if (message.fromMe) 1 else 0)
             }, SQLiteDatabase.CONFLICT_IGNORE)
             if (message.stickerUrl != null) {
                 db.insertWithOnConflict("media_outbox", null, ContentValues().apply {
@@ -300,7 +346,7 @@ class Store private constructor(context: Context) :
     @Synchronized
     fun nextBatch(limit: Int): List<QueuedMessage> =
         readableDatabase.rawQuery(
-            """SELECT id, chat, sender, body, is_group, sent_at, chat_id, line_message_id, sticker_id, dedup_key
+            """SELECT id, chat, sender, body, is_group, sent_at, chat_id, line_message_id, sticker_id, dedup_key, from_me
                FROM outbox ORDER BY id LIMIT ?""",
             arrayOf(limit.toString())
         ).use { cursor ->
@@ -315,6 +361,7 @@ class Store private constructor(context: Context) :
                         chatId = cursor.stringOrNull(6),
                         messageId = cursor.stringOrNull(7),
                         stickerId = cursor.stringOrNull(8),
+                        fromMe = cursor.getInt(10) == 1,
                     )
                     add(QueuedMessage(cursor.getLong(0), message, cursor.getString(9)))
                 }
@@ -378,6 +425,146 @@ class Store private constructor(context: Context) :
     @Synchronized
     fun mediaQueueSize(): Int =
         readableDatabase.rawQuery("SELECT COUNT(*) FROM media_outbox", null).use { it.moveToFirst(); it.getInt(0) }
+
+    // ---------------------------------------------------------------- history
+
+    /** Queues a whole history in one transaction, so a half-queued history is never sent. */
+    @Synchronized
+    fun queueHistory(import: HistoryImport, entries: List<HistoryEntry>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            insertHistory(db, import, entries)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /**
+     * Queues the entries read off the screen that were not queued before.
+     * Returns how many were new.
+     */
+    @Synchronized
+    fun queueScreen(import: HistoryImport, entries: List<HistoryEntry>, now: Long = System.currentTimeMillis()): Int {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val mark = db.compileStatement("INSERT OR IGNORE INTO screen_keys (key, at) VALUES (?, ?)")
+            val fresh = entries.filter { e ->
+                mark.clearBindings()
+                mark.bindString(1, e.key)
+                mark.bindLong(2, now)
+                mark.executeInsert() != -1L
+            }
+            if (fresh.isNotEmpty()) insertHistory(db, import, fresh)
+            db.execSQL("DELETE FROM screen_keys WHERE at < ?", arrayOf<Any>(now - SCREEN_KEYS_KEEP_MS))
+            db.setTransactionSuccessful()
+            return fresh.size
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** LINE's id of the only known chat called [name], if there is exactly one. */
+    @Synchronized
+    fun chatIdForName(name: String): String? =
+        readableDatabase.rawQuery("SELECT chat_id FROM chats WHERE name = ?", arrayOf(name)).use { c ->
+            if (c.count == 1 && c.moveToFirst() && !c.isNull(0)) c.getString(0) else null
+        }
+
+    private fun insertHistory(db: SQLiteDatabase, import: HistoryImport, entries: List<HistoryEntry>) {
+            val statement = db.compileStatement(
+                """INSERT INTO history_outbox
+                     (import_id, chat, chat_id, is_group, covered_until, key, minute, sender, from_me, system, body,
+                      source, covered_from)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+            )
+            for (e in entries) {
+                statement.clearBindings()
+                statement.bindString(1, import.importId)
+                statement.bindString(2, import.chat)
+                if (import.chatId != null) statement.bindString(3, import.chatId) else statement.bindNull(3)
+                statement.bindLong(4, if (import.isGroup) 1 else 0)
+                if (import.coveredUntil != null) statement.bindLong(5, import.coveredUntil) else statement.bindNull(5)
+                statement.bindString(6, e.key)
+                statement.bindLong(7, e.minute)
+                statement.bindString(8, e.sender)
+                statement.bindLong(9, if (e.fromMe) 1 else 0)
+                statement.bindLong(10, if (e.system) 1 else 0)
+                statement.bindString(11, e.body)
+                statement.bindString(12, import.source)
+                if (import.coveredFrom != null) statement.bindLong(13, import.coveredFrom) else statement.bindNull(13)
+                statement.executeInsert()
+            }
+    }
+
+    /**
+     * The next slice of the oldest queued history: at most [maxEntries] entries
+     * and about [maxChars] characters, cut between minutes so the server sees
+     * every entry of a minute together.
+     */
+    @Synchronized
+    fun nextHistoryBatch(maxEntries: Int, maxChars: Int): HistoryBatch? {
+        val db = readableDatabase
+        val importId = db.rawQuery("SELECT import_id FROM history_outbox ORDER BY id LIMIT 1", null).use {
+            if (it.moveToFirst()) it.getString(0) else null
+        } ?: return null
+        val remaining = db.rawQuery("SELECT COUNT(*) FROM history_outbox WHERE import_id = ?", arrayOf(importId)).use {
+            it.moveToFirst(); it.getInt(0)
+        }
+        var import: HistoryImport? = null
+        val rowIds = ArrayList<Long>()
+        val entries = ArrayList<HistoryEntry>()
+        var chars = 0
+        db.rawQuery(
+            """SELECT id, chat, chat_id, is_group, covered_until, key, minute, sender, from_me, system, body,
+                      source, covered_from
+               FROM history_outbox WHERE import_id = ? ORDER BY id LIMIT ?""",
+            arrayOf(importId, maxEntries.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                val body = c.getString(10)
+                val size = body.length + c.getString(7).length + 150
+                if (entries.isNotEmpty() && chars + size > maxChars) break
+                chars += size
+                if (import == null) {
+                    import = HistoryImport(
+                        importId, c.getString(1), c.stringOrNull(2), c.getInt(3) == 1, if (c.isNull(4)) null else c.getLong(4),
+                        c.getString(11), if (c.isNull(12)) null else c.getLong(12),
+                    )
+                }
+                rowIds += c.getLong(0)
+                entries += HistoryEntry(c.getString(5), c.getLong(6), c.getString(7), c.getInt(8) == 1, c.getInt(9) == 1, body)
+            }
+        }
+        if (entries.size < remaining) {
+            val lastMinute = entries.last().minute
+            val cut = entries.indexOfFirst { it.minute == lastMinute }
+            if (cut > 0) {
+                while (entries.size > cut) {
+                    entries.removeAt(entries.lastIndex)
+                    rowIds.removeAt(rowIds.lastIndex)
+                }
+            }
+        }
+        return HistoryBatch(import!!, rowIds, entries)
+    }
+
+    @Synchronized
+    fun removeHistory(rowIds: List<Long>) {
+        if (rowIds.isEmpty()) return
+        writableDatabase.execSQL("DELETE FROM history_outbox WHERE id IN (${rowIds.joinToString(",")})")
+    }
+
+    @Synchronized
+    fun dropHistory(importId: String) {
+        writableDatabase.execSQL("DELETE FROM history_outbox WHERE import_id = ?", arrayOf(importId))
+    }
+
+    @Synchronized
+    fun historyQueueSize(): Int =
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM history_outbox", null).use { it.moveToFirst(); it.getInt(0) }
 
     // ----------------------------------------------------------------- recent
 

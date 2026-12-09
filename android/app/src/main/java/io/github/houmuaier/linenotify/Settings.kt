@@ -34,9 +34,24 @@ class Settings(context: Context) {
         get() = prefs.getLong("last_upload_at", 0L)
         set(value) = prefs.edit().putLong("last_upload_at", value).apply()
 
+    /** Epoch ms before which chat histories are not sent: the server's daily budget for them is used up. */
+    var historyPausedUntil: Long
+        get() = prefs.getLong("history_paused_until", 0L)
+        set(value) = prefs.edit().putLong("history_paused_until", value).apply()
+
     var lastError: String?
         get() = prefs.getString("last_error", null)
         set(value) = prefs.edit().putString("last_error", value).apply()
+
+    /** Whether messages are read off LINE's chat screen (needs the accessibility service on too). Off unless turned on. */
+    var screenCapture: Boolean
+        get() = prefs.getBoolean("screen_capture", false)
+        set(value) = prefs.edit().putBoolean("screen_capture", value).apply()
+
+    /** The user's name as it appears in LINE chat histories, remembered from the last import. */
+    var selfName: String?
+        get() = prefs.getString("self_name", null)
+        set(value) = prefs.edit().putString("self_name", value).apply()
 
     val token: String?
         get() = prefs.getString("token", null)?.let { stored ->

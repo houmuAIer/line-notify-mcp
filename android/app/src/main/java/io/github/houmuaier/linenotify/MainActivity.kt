@@ -50,6 +50,15 @@ class MainActivity : Activity() {
             startActivity(Intent(SystemSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
         findViewById<Button>(R.id.send_now_button).setOnClickListener { UploadWorker.enqueue(this) }
+        findViewById<Button>(R.id.probe_button).setOnClickListener {
+            startActivity(Intent(SystemSettings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+        findViewById<Switch>(R.id.screen_capture_switch).setOnCheckedChangeListener { _, checked ->
+            if (settings.screenCapture != checked) {
+                settings.screenCapture = checked
+                if (checked && settings.lastError?.startsWith("LINE の画面の形が変わった") == true) settings.lastError = null
+            }
+        }
         findViewById<Button>(R.id.diagnostics_copy).setOnClickListener {
             background.execute {
                 val text = store.diagnostics().joinToString("\n")
@@ -141,6 +150,13 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun hasScreenProbe(): Boolean {
+        val enabled = SystemSettings.Secure.getString(contentResolver, SystemSettings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            ?: return false
+        val probe = ComponentName(this, ScreenProbeService::class.java)
+        return enabled.split(":").any { ComponentName.unflattenFromString(it) == probe }
+    }
+
     private fun ignoresBatteryOptimizations(): Boolean =
         getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
 
@@ -180,6 +196,7 @@ class MainActivity : Activity() {
         background.execute {
             val queue = store.queueSize()
             val mediaQueue = store.mediaQueueSize()
+            val historyQueue = store.historyQueueSize()
             val chats = store.chats()
             val recent = store.recent()
             val diagnostics = store.diagnostics()
@@ -203,8 +220,11 @@ class MainActivity : Activity() {
                 )
                 findViewById<TextView>(R.id.upload_status).text =
                     getString(
-                        R.string.upload_status, queue, mediaQueue, formatTime(lastUpload), lastError ?: getString(R.string.none)
+                        R.string.upload_status, queue, mediaQueue, formatTime(lastUpload), lastError ?: getString(R.string.none),
+                        historyQueue,
                     )
+                findViewById<TextView>(R.id.probe_status).setText(if (hasScreenProbe()) R.string.probe_on else R.string.probe_off)
+                findViewById<Switch>(R.id.screen_capture_switch).isChecked = settings.screenCapture
                 findViewById<TextView>(R.id.recent_list).text =
                     if (recent.isEmpty()) getString(R.string.no_recent)
                     else recent.joinToString("\n\n") {

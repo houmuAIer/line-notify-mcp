@@ -88,6 +88,7 @@ class ExtractorTest {
         )
         assertEquals(listOf("田中", "山田"), result.map { it.sender })
         assertEquals(listOf("田中", "田中"), result.map { it.chat })
+        assertEquals(listOf(false, true), result.map { it.fromMe })
     }
 
     @Test

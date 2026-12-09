@@ -102,6 +102,24 @@
         <TextView style="@android:style/TextAppearance.DeviceDefault.Medium"
             android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:layout_marginTop="28dp"
+            android:text="@string/section_probe" android:textStyle="bold" />
+        <TextView android:id="@+id/probe_status"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="6dp" />
+        <Switch android:id="@+id/screen_capture_switch"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="6dp" android:text="@string/screen_capture_switch" />
+        <TextView
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="4dp" android:text="@string/screen_capture_help"
+            android:textAppearance="@android:style/TextAppearance.DeviceDefault.Small" />
+        <Button android:id="@+id/probe_button"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="@string/open_accessibility" />
+
+        <TextView style="@android:style/TextAppearance.DeviceDefault.Medium"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="28dp"
             android:text="@string/section_diagnostics" android:textStyle="bold" />
         <TextView
             android:layout_width="match_parent" android:layout_height="wrap_content"

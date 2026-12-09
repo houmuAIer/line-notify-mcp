@@ -17,6 +17,8 @@ data class Captured(
     val messageId: String? = null,
     val stickerId: String? = null,
     val stickerUrl: String? = null,
+    /** The user's own message: one typed into the notification's reply box. */
+    val fromMe: Boolean = false,
 ) {
     /**
      * Identifies the message across re-posts of the same notification, and on
@@ -86,7 +88,8 @@ object Extractor {
             return fields.messages.mapIndexedNotNull { index, message ->
                 val body = message.text?.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
                 // A message without a sender is the user's own, sent from the notification's reply box.
-                val sender = message.senderName?.trim()?.takeIf { it.isNotEmpty() }
+                val named = message.senderName?.trim()?.takeIf { it.isNotEmpty() }
+                val sender = named
                     ?: fields.selfName?.trim()?.takeIf { it.isNotEmpty() }
                     ?: SELF_FALLBACK
                 // The notification-level id and sticker belong to its newest message.
@@ -102,6 +105,7 @@ object Extractor {
                     messageId = messageId,
                     stickerId = fields.stickerId.takeIf { isNewest },
                     stickerUrl = fields.stickerUrl.takeIf { isNewest },
+                    fromMe = named == null,
                 )
             }
         }

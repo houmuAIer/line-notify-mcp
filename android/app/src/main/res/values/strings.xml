@@ -26,7 +26,7 @@
     <string name="open_app_info">アプリ情報を開く</string>
 
     <string name="section_upload">送信状況</string>
-    <string name="upload_status">未送信: メッセージ %1$d 件 / 画像 %2$d 件\n最終送信: %3$s\n直近のエラー: %4$s</string>
+    <string name="upload_status">未送信: メッセージ %1$d 件 / 画像 %2$d 件 / トーク履歴 %5$d 件\n最終送信: %3$s\n直近のエラー: %4$s</string>
     <string name="none">なし</string>
     <string name="send_now">今すぐ送信</string>
 
@@ -41,7 +41,7 @@
     <string name="recent_line">%1$s｜%2$s｜%3$s\n%4$s</string>
 
     <string name="section_diagnostics">診断（通知の構造）</string>
-    <string name="diagnostics_help">LINE の通知に入っている項目の名前と型、画像の大きさ、画像をこのアプリで開けるかを記録します。メッセージ本文・名前・画像そのものは記録しません。写真を受け取ったあと「コピー」を押し、Claude に貼り付けてください。</string>
+    <string name="diagnostics_help">LINE の通知に入っている項目の名前と型、画像の大きさ、画像をこのアプリで開けるか、（試験を有効にしたときは）LINE の画面の構造を記録します。メッセージ本文・名前・画像そのものは記録しません。写真を受け取ったあと「コピー」を押し、Claude に貼り付けてください。</string>
     <string name="diagnostics_empty">まだ記録がありません。</string>
     <string name="diagnostics_count">記録: %1$d 件（新しい順に最大 20 件）</string>
     <string name="copy">コピー</string>
@@ -64,4 +64,27 @@
     <string name="share_not_paired">このアプリがまだペアリングされていません。アプリを開いてペアリングしてください。</string>
     <string name="share_no_images">写真が見つかりませんでした（動画は保存の対象外です。受け取った形式: %1$s）。</string>
     <string name="share_checking">共有されたファイルを確認しています…</string>
+
+    <string name="history_target_label">Claudeにトーク履歴を保存</string>
+    <string name="history_title">LINEのトーク履歴をClaudeに保存</string>
+    <string name="history_reading">トーク履歴を読み込んでいます…</string>
+    <string name="history_unreadable">ファイルを読み込めませんでした（30MB まで）。</string>
+    <string name="history_not_line">LINE のトーク履歴ではないようです。LINE のトークで「設定 → トーク履歴を送信」から、このアプリを選んでください。</string>
+    <string name="history_summary">「%1$s」のトーク履歴: %2$d 件（%3$s〜%4$s）\n通知で取れていたメッセージとは重ならないようにまとめます。同じ履歴を何度送っても二重にはなりません。</string>
+    <string name="history_which_chat">どのトークの履歴ですか</string>
+    <string name="history_which_self">この中で、あなたはどれですか（あなたのメッセージとして記録します）</string>
+    <string name="history_self_none">この中にはいない</string>
+    <string name="history_pick_self">あなたの名前を選んでください。</string>
+    <string name="history_send">保存する</string>
+    <string name="history_queueing">送信待ちに入れています…</string>
+    <string name="history_queued">%1$d 件を送信待ちに入れました。</string>
+
+    <string name="section_probe">画面からの取り込み</string>
+    <string name="probe_label">LINE通知キャプチャ（画面の読み取り）</string>
+    <string name="probe_description">LINE のトーク画面に表示されているメッセージ（自分が送ったものを含む）を読み取ります。読み取るのは、アプリの「画面から取り込む」をオンにしているときだけで、取り込まないトークは読みません。入力欄は読みません。LINE の操作（タップ・スクロール・入力）は一切しません。あわせて、画面の構造（部品の種類・ID・位置・文字数）を、この端末の「診断」欄に記録します。</string>
+    <string name="probe_on">ユーザー補助: 有効</string>
+    <string name="probe_off">ユーザー補助: 無効（下のボタンから有効にしてください）</string>
+    <string name="screen_capture_switch">画面から取り込む</string>
+    <string name="open_accessibility">ユーザー補助の設定を開く</string>
+    <string name="screen_capture_help">オンにすると、LINE でトークを開いたときに、画面に表示されているメッセージを読み取って保存します。自分が送ったメッセージも残せます。\n\n・保存されるのは、日付が分かるメッセージだけです。日付の区切り（「今日」「11月14日(土)」など）が見えるところまでスクロールすると、その日付のメッセージが保存されます。トークを開いている間に届いたり送ったりしたメッセージは、そのまま保存されます。\n・グループでは、いまは自分のメッセージだけを保存します。\n・テキスト、写真、動画、スタンプを保存します（写真などは種類だけ）。通話の記録などは保存しません。\n・取り込まないトークは読み取りません。入力欄は読みません。\n・LINE の画面の形が変わったときは自動でオフになり、「直近のエラー」欄でお知らせします。\n\n使うには、下のボタンからユーザー補助の設定を開き、「LINE通知キャプチャ（画面の読み取り）」を有効にしてください。有効にできない場合は、通知へのアクセスと同じく「制限付き設定を許可」が先に必要です。</string>
 </resources>
