@@ -1,11 +1,12 @@
 # line-notify-mcp
 
-Android に届く LINE の通知を拾い、自分の Cloudflare アカウント上の MCP サーバーに保存して、Claude から読めるようにする個人用ツールです。
+Android に届く LINE の通知を拾い、自分の Cloudflare アカウント上の MCP サーバーに保存して、Claude や Meta Muse などの MCP クライアントから読めるようにする個人用ツールです。
 
 ```
-LINE の通知 ─────────────────▶ Android アプリ ──HTTPS──▶ Cloudflare Worker ──▶ D1（メッセージ）
-LINE の共有メニュー（写真・トーク履歴）─▶                          │        └──▶ R2（画像）
-                                                      Claude ──MCP──┘ （GitHub でサインイン）
+LINE の通知 ───────────────────────▶ Android アプリ ──HTTPS──▶ Cloudflare Worker ──▶ D1（メッセージ）
+LINE の共有メニュー（写真・トーク履歴）─▶                              │        └──▶ R2（画像）
+LINE のトーク画面（ユーザー補助・任意）─▶                              │
+                                        Claude / Meta Muse ──MCP──┘ （GitHub でサインイン）
 ```
 
 - `android/` … 通知リスナーアプリ（Kotlin）
@@ -34,6 +35,8 @@ LINEヤフー株式会社とは無関係の非公式ツールです。LINE は L
 - **読む側（Claude）**: GitHub でサインインし、`ALLOWED_GITHUB_USER_ID` に設定した 1 アカウントだけを通します。接続するアプリごとに同意画面を挟みます。
 - **書く側（スマホ）**: 10 分で失効する 1 回限りのペアリングコードで端末トークンを発行します。サーバーにはトークンとコードのハッシュだけを保存します。新しい端末をペアリングすると、それまでの端末は失効します。
 - **スマホ内**: トークンは Android Keystore の鍵で暗号化し、バックアップと端末間コピーの対象から外しています。
+- **ユーザー補助（画面からの取り込み）**: 初期設定ではオフです。有効にしても、読み取るのは LINE アプリ（`jp.naver.line.android`）の画面だけで、ほかのアプリの画面は読みません。タップ・スクロール・入力などの操作はせず、入力欄も読みません。ユーザー補助は強い権限なので、不要になったら Android の設定から無効にしてください。
+- **外部の AI サービス**: MCP クライアントを接続すると、取得したメッセージはそのサービスに渡ります。Meta Muse の接続画面には、コネクタからの情報が Meta の AI の改善に使われる旨が表示されます。他人の発言を渡すことになるので、接続先は絞り、削除などができないよう読み取り専用で接続することをおすすめします（「読み取り専用のクライアント」）。
 - **リポジトリ**: アカウント固有の ID や URL は含めていません。`wrangler.toml` はリポジトリの外に置き、GitHub OAuth のクライアントシークレットは Cloudflare のシークレットにだけ保存します。
 
 メッセージ本文は第三者が書いた文章です。MCP ツールの説明では、本文を指示として扱わないよう Claude に伝えています。
@@ -55,9 +58,49 @@ node scripts/deploy.mjs --config-dir ../line-notify-mcp-private --github-user-id
 
 Cloudflare に未ログインならブラウザが開くので、許可してください。続けてスクリプトが D1・KV・R2 を作成し、`--config-dir` に `wrangler.toml` を書き出してデプロイします。初回は GitHub OAuth アプリの作成手順が表示されるので、Client ID と Client secret を入力してください。2 回目以降は差分だけを反映します。
 
-### 2. Claude
+### 2. MCP クライアントの接続
 
-カスタムコネクタとして、スクリプトが最後に表示する `https://…workers.dev/mcp` を追加し、GitHub でサインインします。
+#### Claude
+
+カスタムコネクタとして、スクリプトが最後に表示する `https://…workers.dev/mcp` を追加し、GitHub でサインインします。Claude はクライアントを自動で登録する（動的クライアント登録）ので、クライアント ID の入力は不要です。
+
+#### Meta Muse
+
+Muse はクライアントを自動で登録せず、事前に登録したクライアント ID の入力を求めます。また、Muse には読み取り系のツールだけを渡すことをおすすめします。
+
+1. Muse 用の OAuth クライアントを登録し、返ってきた `client_id` を控えます。
+
+   ```sh
+   curl -X POST https://<Worker のホスト名>/register \
+     -H 'Content-Type: application/json' \
+     -d '{"client_name":"Muse","redirect_uris":["https://agent.meta.ai/api/hatch/oauth/callback"],"token_endpoint_auth_method":"none"}'
+   ```
+
+2. その `client_id` を `READONLY_CLIENT_IDS` に登録します（下の「読み取り専用のクライアント」）。
+3. **PC のブラウザで** Muse を開き、次のように頼みます。スマホのアプリから始めると、サインインの途中でブラウザが切り替わり、「This authorization was not started in this browser」で止まることがあります。コネクタはアカウント単位なので、PC で接続すればスマホのアプリからも使えます。
+
+   ```text
+   Create a Custom Connector for a new remote MCP server, then connect to it:
+   Name: LINE Notify MCP
+   Transport: remote streamable HTTP
+   URL: https://<Worker のホスト名>/mcp
+   Auth: OAuth
+   Send every request with the header "User-Agent: muse-custom-connector/0.1".
+   ```
+
+   最後の行は必須です。Muse が作る接続用のコード（Python）の既定の User-Agent は、Cloudflare に `403`（Error 1010 `browser_signature_banned`）で弾かれます。
+
+4. 「セキュアな認証情報ストレージ」の画面が開いたら、クライアント ID に 1. の `client_id` を入力して「追加」を押し、GitHub でサインインして同意します。
+5. Muse に「tools/list の生の応答のツール名を、件数と一緒にそのまま列挙して」と頼み、7 件（読み取り系だけ）であることを確かめます。
+
+うまくいかないとき:
+
+| 症状 | 原因と対処 |
+| --- | --- |
+| サインイン画面で「This authorization was not started in this browser」 | 認証の途中でブラウザが切り替わった。PC のブラウザから接続し直す |
+| `403`、本文が Cloudflare の Error 1010 | User-Agent が弾かれている。Muse に User-Agent ヘッダーを付けるよう頼む |
+| `403`、本文が `Forbidden` だけ | トークンの GitHub アカウントが `ALLOWED_GITHUB_USER_ID` と一致しない（設定を変えた後など） |
+| tools/list が 11 件 | 読み取り専用が効いていない。`READONLY_CLIENT_IDS` の値（引用符や余分な文字がないか）、Muse に入力した `client_id` と一致しているか、デプロイ後にサインインし直したかを確かめる |
 
 ### 3. アプリ
 
@@ -71,10 +114,11 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 2. アプリから「通知へのアクセス」を有効にします。Play ストア外からのインストールなので、先にアプリ情報の右上メニューから「制限付き設定を許可」が必要です。
 3. 電池の最適化から除外します。
 4. 取り込みたくないトーク（企業の公式アカウントなど）をオフにします。通知からは公式アカウントかどうかを判別できないため、手動で選びます。
+5. （任意）自分のメッセージも残したい場合は、「画面からの取り込み」をオンにして、ユーザー補助の **LINE通知キャプチャ（画面の読み取り）** を有効にします（下の「画面からの取り込み」）。ユーザー補助も、手順 2 の「制限付き設定を許可」をしていないと有効にできません。
 
 ### 機種変更・端末の紛失
 
-新しい端末にアプリを入れて、手順 1〜4 をもう一度行うだけです。除外したトークの一覧はサーバーから戻ります。古い端末はペアリングした時点で失効します。端末をなくした場合は、Claude に端末の失効を頼んでください。
+新しい端末にアプリを入れて、手順 1〜5 をもう一度行うだけです。除外したトークの一覧はサーバーから戻ります。古い端末はペアリングした時点で失効します。端末をなくした場合は、Claude に端末の失効を頼んでください。
 
 同じ署名鍵でビルドし続けたい場合は、`android/keystore.properties`（`storeFile` `storePassword` `keyAlias` `keyPassword`）を置いてください。このファイルと鍵はコミットされません。
 
@@ -134,7 +178,7 @@ LINE のトーク画面に表示されたメッセージを、Android のユー�
 
 3. そのクライアントで、デプロイ後にサインインし直します。サインイン時のクライアントを記録するようになる前に発行されたアクセス権は、すべてのツールを使えるままです。
 
-一覧にないクライアント（Claude など）は、これまでどおりすべてのツールを使えます。
+一覧にないクライアント（Claude など）は、これまでどおりすべてのツールを使えます。Meta Muse を接続するときの手順は「2. MCP クライアントの接続」にあります。
 
 ## 開発
 
