@@ -1,5 +1,5 @@
 // The MCP endpoint. Stateless: each request builds a server, answers, and is done.
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
 import type { Env } from './env';
@@ -64,7 +64,12 @@ function ms(value: string | undefined): number | undefined {
   return value === undefined ? undefined : Date.parse(value);
 }
 
-export function buildServer(env: Env, origin: string): McpServer {
+export interface McpOptions {
+  /** Offer only the tools annotated readOnlyHint: true. */
+  readOnly?: boolean;
+}
+
+export function buildServer(env: Env, origin: string, options: McpOptions = {}): McpServer {
   const timeZone = env.TIMEZONE || 'Asia/Tokyo';
   const local = (epochMs: number | null) => (epochMs === null ? null : formatLocal(epochMs, timeZone));
   const present = (row: MessageRow) => ({
@@ -94,8 +99,14 @@ export function buildServer(env: Env, origin: string): McpServer {
   });
 
   const server = new McpServer({ name: 'line-notify-mcp', version: '0.4.0' });
+  // A read-only client never gets the other tools registered, so they are
+  // neither listed nor callable.
+  const registerTool: McpServer['registerTool'] = (name, config, cb) =>
+    options.readOnly && config.annotations?.readOnlyHint !== true
+      ? (undefined as unknown as RegisteredTool)
+      : server.registerTool(name, config, cb);
 
-  server.registerTool(
+  registerTool(
     'list_recent_messages',
     {
       title: 'List recent LINE messages',
@@ -115,7 +126,7 @@ export function buildServer(env: Env, origin: string): McpServer {
     }
   );
 
-  server.registerTool(
+  registerTool(
     'get_conversation',
     {
       title: 'Read a LINE conversation',
@@ -158,7 +169,7 @@ export function buildServer(env: Env, origin: string): McpServer {
     }
   );
 
-  server.registerTool(
+  registerTool(
     'search_messages',
     {
       title: 'Search LINE messages',
@@ -186,7 +197,7 @@ export function buildServer(env: Env, origin: string): McpServer {
     }
   );
 
-  server.registerTool(
+  registerTool(
     'list_chats',
     {
       title: 'List LINE chats',
@@ -211,7 +222,7 @@ export function buildServer(env: Env, origin: string): McpServer {
     }
   );
 
-  server.registerTool(
+  registerTool(
     'delete_messages',
     {
       title: 'Delete LINE messages',
@@ -238,7 +249,7 @@ export function buildServer(env: Env, origin: string): McpServer {
     }
   );
 
-  server.registerTool(
+  registerTool(
     'list_media',
     {
       title: 'List stored LINE images',
@@ -259,7 +270,7 @@ export function buildServer(env: Env, origin: string): McpServer {
     }
   );
 
-  server.registerTool(
+  registerTool(
     'get_media',
     {
       title: 'Show a stored LINE image',
@@ -286,7 +297,7 @@ export function buildServer(env: Env, origin: string): McpServer {
     }
   );
 
-  server.registerTool(
+  registerTool(
     'delete_media',
     {
       title: 'Delete stored LINE images',
@@ -313,7 +324,7 @@ export function buildServer(env: Env, origin: string): McpServer {
     }
   );
 
-  server.registerTool(
+  registerTool(
     'create_pairing_code',
     {
       title: 'Create a pairing code for a phone',
@@ -333,7 +344,7 @@ export function buildServer(env: Env, origin: string): McpServer {
     }
   );
 
-  server.registerTool(
+  registerTool(
     'list_devices',
     {
       title: 'List paired phones',
@@ -357,7 +368,7 @@ export function buildServer(env: Env, origin: string): McpServer {
     }
   );
 
-  server.registerTool(
+  registerTool(
     'revoke_device',
     {
       title: 'Revoke a paired phone',
@@ -375,8 +386,8 @@ export function buildServer(env: Env, origin: string): McpServer {
   return server;
 }
 
-export async function handleMcp(request: Request, env: Env): Promise<Response> {
-  const server = buildServer(env, new URL(request.url).origin);
+export async function handleMcp(request: Request, env: Env, options: McpOptions = {}): Promise<Response> {
+  const server = buildServer(env, new URL(request.url).origin, options);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined, // stateless
     enableJsonResponse: true,

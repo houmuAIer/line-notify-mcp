@@ -120,6 +120,21 @@ LINE のトーク画面に表示されたメッセージを、Android のユー�
 | `create_pairing_code` | スマホ用のペアリングコードを発行 |
 | `list_devices` / `revoke_device` | ペアリング済み端末の一覧と失効 |
 
+### 読み取り専用のクライアント
+
+特定の MCP クライアントには、読み取り系のツール（`readOnlyHint: true` のもの：`get_conversation` `list_recent_messages` `search_messages` `list_chats` `list_media` `get_media` `list_devices`）だけを渡せます。削除・ペアリングコードの発行・端末の失効は、そのクライアントには一覧にも出ず、呼び出せません。
+
+1. そのクライアントの OAuth `client_id` を調べます（動的クライアント登録で発行されたもの）。
+2. Worker のシークレット `READONLY_CLIENT_IDS` に、カンマ区切りで登録します。
+
+   ```sh
+   cd worker
+   npx wrangler secret put READONLY_CLIENT_IDS --config <config-dir>/wrangler.toml
+   ```
+
+3. そのクライアントで、デプロイ後にサインインし直します。サインイン時のクライアントを記録するようになる前に発行されたアクセス権は、すべてのツールを使えるままです。
+
+一覧にないクライアント（Claude など）は、これまでどおりすべてのツールを使えます。
 
 ## 開発
 

@@ -3,6 +3,7 @@
 import { env, SELF } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createPairingCode, pairDevice, storeMessages } from '../src/db';
+import { handleMcp } from '../src/mcp';
 import { accessToken, authorize, callTool, mockGithub, REDIRECT, rpc, signIn } from './helpers';
 
 const BASE = 'https://worker.test';
@@ -182,5 +183,51 @@ describe('MCP tools', () => {
     const token = await accessToken();
     const result = await rpc(token, 'tools/call', { name: 'list_recent_messages', arguments: { since: 'last week' } });
     expect(result.isError).toBe(true);
+  });
+});
+
+describe('read-only mode', () => {
+  let nextId = 1;
+  async function direct(readOnly: boolean, method: string, params: unknown = {}) {
+    const request = new Request(`${BASE}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: nextId++, method, params }),
+    });
+    const response = await handleMcp(request, env, { readOnly });
+    expect(response.status).toBe(200);
+    return (await response.json()) as { result?: any; error?: { message: string } };
+  }
+  const toolNames = async (readOnly: boolean) =>
+    ((await direct(readOnly, 'tools/list')).result.tools as { name: string }[]).map((t) => t.name).sort();
+
+  it('lists only the tools annotated read-only', async () => {
+    expect(await toolNames(true)).toEqual([
+      'get_conversation',
+      'get_media',
+      'list_chats',
+      'list_devices',
+      'list_media',
+      'list_recent_messages',
+      'search_messages',
+    ]);
+  });
+
+  it('refuses a call to a tool that is not read-only', async () => {
+    await seed();
+    const { result, error } = await direct(true, 'tools/call', {
+      name: 'delete_messages',
+      arguments: { chat: '家族', confirm: true },
+    });
+    expect(error !== undefined || result?.isError === true).toBe(true);
+    const { n } = (await env.DB.prepare('SELECT COUNT(*) AS n FROM messages').first<{ n: number }>())!;
+    expect(n).toBe(3);
+  });
+
+  it('keeps every tool when not read-only', async () => {
+    const names = await toolNames(false);
+    expect(names).toContain('delete_messages');
+    expect(names).toContain('create_pairing_code');
+    expect(names).toHaveLength(11);
   });
 });

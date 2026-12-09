@@ -6,6 +6,13 @@ import { handleMcp } from './mcp';
 
 const DAY = 24 * 60 * 60;
 
+/** Whether READONLY_CLIENT_IDS lists this OAuth client. Grants without a recorded client are not read-only. */
+function isReadOnlyClient(env: Env, clientId: string | undefined): boolean {
+  if (!clientId) return false;
+  const ids = (env.READONLY_CLIENT_IDS ?? '').split(',').map((id) => id.trim());
+  return ids.includes(clientId);
+}
+
 function buildProvider(origin: string): OAuthProvider<Env> {
   return new OAuthProvider<Env>({
     apiRoute: '/mcp',
@@ -17,7 +24,7 @@ function buildProvider(origin: string): OAuthProvider<Env> {
         if (!props?.githubUserId || props.githubUserId !== env.ALLOWED_GITHUB_USER_ID) {
           return new Response('Forbidden', { status: 403 });
         }
-        return handleMcp(request, env);
+        return handleMcp(request, env, { readOnly: isReadOnlyClient(env, props.clientId) });
       },
     },
     defaultHandler: {

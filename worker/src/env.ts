@@ -13,10 +13,17 @@ export interface Env {
   HISTORY_DAILY_ROWS?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
+  /**
+   * Comma-separated OAuth client_ids that get only the read-only tools
+   * (those annotated readOnlyHint: true). Every other client gets them all.
+   */
+  READONLY_CLIENT_IDS?: string;
 }
 
 /** What completeAuthorization() stores and the MCP handler receives in ctx.props. */
 export interface AuthProps {
   githubUserId: string;
   githubLogin: string;
+  /** OAuth client the grant was issued to. Missing on grants made before it was recorded: those get every tool. */
+  clientId?: string;
 }

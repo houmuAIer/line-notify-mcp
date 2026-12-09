@@ -160,7 +160,7 @@ async function callback(request: Request, env: Env): Promise<Response> {
     return new Response(null, { status: 302, headers });
   }
 
-  const props: AuthProps = { githubUserId: String(user.id), githubLogin: user.login };
+  const props: AuthProps = { githubUserId: String(user.id), githubLogin: user.login, clientId: original.clientId };
   const { redirectTo } = await oauth.completeAuthorization({
     request: original,
     userId: props.githubUserId,
