@@ -3,6 +3,7 @@ import { handleApi } from './api';
 import { handleAuth } from './auth';
 import type { AuthProps, Env } from './env';
 import { handleMcp } from './mcp';
+import { handleRead } from './read';
 
 const DAY = 24 * 60 * 60;
 
@@ -15,6 +16,7 @@ function isReadOnlyClient(env: Env, clientId: string | undefined): boolean {
 
 function buildProvider(origin: string): OAuthProvider<Env> {
   return new OAuthProvider<Env>({
+    // Also covers /mcp/read/<tool>, the read-only tools over GET for clients that cannot send POST.
     apiRoute: '/mcp',
     apiHandler: {
       async fetch(request: Request, env: Env, ctx: ExecutionContext) {
@@ -24,6 +26,7 @@ function buildProvider(origin: string): OAuthProvider<Env> {
         if (!props?.githubUserId || props.githubUserId !== env.ALLOWED_GITHUB_USER_ID) {
           return new Response('Forbidden', { status: 403 });
         }
+        if (new URL(request.url).pathname.startsWith('/mcp/read/')) return handleRead(request, env);
         return handleMcp(request, env, { readOnly: isReadOnlyClient(env, props.clientId) });
       },
     },

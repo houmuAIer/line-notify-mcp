@@ -104,6 +104,7 @@ Muse はクライアントを自動で登録せず、事前に登録したクラ
 | サインイン画面で「This authorization was not started in this browser」 | 認証の途中でブラウザが切り替わった。PC のブラウザから接続し直す |
 | `403`、本文が Cloudflare の Error 1010 | User-Agent が弾かれている。Muse に User-Agent ヘッダーを付けるよう頼む |
 | `403`、本文が `Forbidden` だけ | トークンの GitHub アカウントが `ALLOWED_GITHUB_USER_ID` と一致しない（設定を変えた後など） |
+| `403`、本文が `{"error":"policy_denied","detail":"proactivity_read_only_preparation",…}` | Muse のバックグラウンド実行では POST が許可されない（リクエストはサーバーに届いていない）。下の「GET での読み取り」を使うよう Muse に頼む |
 | tools/list が 11 件 | 読み取り専用が効いていない。`READONLY_CLIENT_IDS` の値（引用符や余分な文字がないか）、Muse に入力した `client_id` と一致しているか、デプロイ後にサインインし直したかを確かめる |
 
 ### 3. アプリ
@@ -183,6 +184,19 @@ LINE のトーク画面に表示されたメッセージを、Android のユー�
 3. そのクライアントで、デプロイ後にサインインし直します。サインイン時のクライアントを記録するようになる前に発行されたアクセス権は、すべてのツールを使えるままです。
 
 一覧にないクライアント（Claude など）は、これまでどおりすべてのツールを使えます。Meta Muse を接続するときの手順は「2. MCP クライアントの接続」にあります。
+
+### GET での読み取り（POST を送れないクライアント向け）
+
+MCP は POST で通信しますが、POST を送れない実行環境（Meta Muse のバックグラウンド実行など）のために、読み取り系のツールを GET でも呼べるようにしています。
+
+```text
+GET /mcp/read/<ツール名>?args=<引数の JSON を URL エンコードしたもの>
+Authorization: Bearer <MCP と同じアクセストークン>
+```
+
+- 例: `GET /mcp/read/list_recent_messages?args=%7B%22limit%22%3A20%7D`（`args` は省略可）
+- 応答は `{"content": [...], "isError": false}` で、MCP の `tools/call` の結果と同じ中身です。
+- 使えるのは読み取り系のツールだけです。削除・ペアリングコードの発行・端末の失効は、クライアントの設定にかかわらずこの経路では動きません。
 
 ## 開発
 
