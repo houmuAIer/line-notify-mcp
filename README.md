@@ -70,7 +70,7 @@ Cloudflare に未ログインならブラウザが開くので、許可してく
 
 #### Meta Muse
 
-Muse はクライアントを自動で登録せず、事前に登録したクライアント ID の入力を求めます。また、Muse には読み取り系のツールだけを渡すことをおすすめします。
+Muse には読み取り系のツールだけを渡すことをおすすめします。Muse は、事前に登録したクライアント ID の入力を求めることもあれば、接続時に自分で新しいクライアントを登録することもあります。後者では 1. の `client_id` が使われず、読み取り専用が効きません。接続したら、必ず 5. で件数を確かめてください。
 
 1. Muse 用の OAuth クライアントを登録し、返ってきた `client_id` を控えます。
 
@@ -95,7 +95,9 @@ Muse はクライアントを自動で登録せず、事前に登録したクラ
    最後の行は必須です。Muse が作る接続用のコード（Python）の既定の User-Agent は、Cloudflare に `403`（Error 1010 `browser_signature_banned`）で弾かれます。
 
 4. 「セキュアな認証情報ストレージ」の画面が開いたら、クライアント ID に 1. の `client_id` を入力して「追加」を押し、GitHub でサインインして同意します。
-5. Muse に「tools/list の生の応答のツール名を、件数と一緒にそのまま列挙して」と頼み、7 件（読み取り系だけ）であることを確かめます。
+5. Muse に「tools/list の生の応答のツール名を、件数と一緒にそのまま列挙して」と頼み、7 件（読み取り系だけ）であることを確かめます。11 件なら、Muse が別の `client_id` で接続している可能性があります。「読み取り専用のクライアント」の方法で実際の `client_id` を調べ、`READONLY_CLIENT_IDS` に追加してください。
+
+Muse をつなぎ直すと `client_id` が変わることがあります。つなぎ直したときも 5. を行ってください。
 
 うまくいかないとき:
 
@@ -105,7 +107,7 @@ Muse はクライアントを自動で登録せず、事前に登録したクラ
 | `403`、本文が Cloudflare の Error 1010 | User-Agent が弾かれている。Muse に User-Agent ヘッダーを付けるよう頼む |
 | `403`、本文が `Forbidden` だけ | トークンの GitHub アカウントが `ALLOWED_GITHUB_USER_ID` と一致しない（設定を変えた後など） |
 | `403`、本文が `{"error":"policy_denied","detail":"proactivity_read_only_preparation",…}` | Muse のバックグラウンド実行では POST が許可されない（リクエストはサーバーに届いていない）。下の「GET での読み取り」を使うよう Muse に頼む |
-| tools/list が 11 件 | 読み取り専用が効いていない。`READONLY_CLIENT_IDS` の値（引用符や余分な文字がないか）、Muse に入力した `client_id` と一致しているか、デプロイ後にサインインし直したかを確かめる |
+| tools/list が 11 件 | 読み取り専用が効いていない。Muse が別の `client_id` で接続していることがある。ログの `clientId` と `readOnly` で原因を見分ける（下の「読み取り専用のクライアント」） |
 
 ### 3. アプリ
 
@@ -173,15 +175,31 @@ LINE のトーク画面に表示されたメッセージを、Android のユー�
 
 特定の MCP クライアントには、読み取り系のツール（`readOnlyHint: true` のもの：`get_conversation` `list_recent_messages` `search_messages` `list_chats` `list_media` `get_media` `list_devices`）だけを渡せます。削除・ペアリングコードの発行・端末の失効は、そのクライアントには一覧にも出ず、呼び出せません。
 
-1. そのクライアントの OAuth `client_id` を調べます（動的クライアント登録で発行されたもの）。
-2. Worker のシークレット `READONLY_CLIENT_IDS` に、カンマ区切りで登録します。
+1. そのクライアントの OAuth `client_id` を調べます。接続済みなら、下のログの `clientId` で分かります。
+2. Worker のシークレット `READONLY_CLIENT_IDS` に、カンマ区切りで登録します。前の値は上書きされるので、残したい `client_id` もすべて入れます。
 
    ```sh
    cd worker
    npx wrangler secret put READONLY_CLIENT_IDS --config <config-dir>/wrangler.toml
    ```
 
-3. そのクライアントで、デプロイ後にサインインし直します。サインイン時のクライアントを記録するようになる前に発行されたアクセス権は、すべてのツールを使えるままです。
+3. そのクライアントでツールの一覧を取り直します。ログの `clientId` が `null` のときだけ、サインインし直してください。サインイン時のクライアントを記録するようになる前に発行されたアクセス権は、すべてのツールを使えるままです。
+
+効いているかどうかは、Worker のログで確かめられます。`/mcp` へのリクエストごとに、`clientId`・`readOnly`・メソッド・パスだけを 1 行出します（トークン、検索語、メッセージの中身は出しません）。
+
+```sh
+cd worker
+npx wrangler tail --config <config-dir>/wrangler.toml
+```
+
+`wrangler tail` 自体は、この 1 行とは別にリクエストの URL も表示します。出力を人に見せるときは注意してください。
+
+| ログ | 意味と対処 |
+| --- | --- |
+| `readOnly` が `true` | 読み取り専用が効いている |
+| `clientId` が登録した値と違う | 別の `client_id` で接続している。その値を `READONLY_CLIENT_IDS` に追加する |
+| `clientId` が `null` | 記録を始める前のアクセス権。サインインし直す |
+| `clientId` は登録した値なのに `readOnly` が `false` | シークレットの値がずれている（引用符や余分な文字など）。登録し直す |
 
 一覧にないクライアント（Claude など）は、これまでどおりすべてのツールを使えます。Meta Muse を接続するときの手順は「2. MCP クライアントの接続」にあります。
 
