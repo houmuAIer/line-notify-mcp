@@ -23,11 +23,15 @@ function buildProvider(origin: string): OAuthProvider<Env> {
         // Checked on every request as well as at sign-in, so changing
         // ALLOWED_GITHUB_USER_ID locks out tokens issued to the previous account.
         const props = ctx.props as Partial<AuthProps> | undefined;
+        const readOnly = isReadOnlyClient(env, props?.clientId);
+        const { pathname } = new URL(request.url);
+        // Only these four fields: no query string (it can hold search terms), headers or body.
+        console.log(JSON.stringify({ clientId: props?.clientId ?? null, readOnly, method: request.method, path: pathname }));
         if (!props?.githubUserId || props.githubUserId !== env.ALLOWED_GITHUB_USER_ID) {
           return new Response('Forbidden', { status: 403 });
         }
-        if (new URL(request.url).pathname.startsWith('/mcp/read/')) return handleRead(request, env);
-        return handleMcp(request, env, { readOnly: isReadOnlyClient(env, props.clientId) });
+        if (pathname.startsWith('/mcp/read/')) return handleRead(request, env);
+        return handleMcp(request, env, { readOnly });
       },
     },
     defaultHandler: {
